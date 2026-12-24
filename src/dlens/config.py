@@ -63,6 +63,15 @@ def _env(name: str) -> str | None:
     return (os.getenv(name) or "").strip() or None
 
 
+def needs_responses_api(model_id: str) -> bool:
+    """Whether an OpenAI model id must use the Responses API, not chat completions.
+
+    gpt-5.6* models reject function tools on chat completions when reasoning
+    is enabled (HTTP 400), which breaks pydantic-ai structured output.
+    """
+    return model_id.startswith("gpt-5.6")
+
+
 @dataclass(frozen=True)
 class ModelSettings:
     """Resolved local-model configuration."""
@@ -99,6 +108,14 @@ class ModelSettings:
                 api_key=self.api_key,
             )
         if self.provider == "openai":
+            if needs_responses_api(self.model):
+                from pydantic_ai.models.openai import OpenAIResponsesModel
+
+                if self.api_key:
+                    return OpenAIResponsesModel(
+                        self.model, provider=OpenAIProvider(api_key=self.api_key)
+                    )
+                return OpenAIResponsesModel(self.model)
             if self.api_key:
                 return OpenAIChatModel(self.model, provider=OpenAIProvider(api_key=self.api_key))
             return OpenAIModel(model_name=self.model)
@@ -216,7 +233,7 @@ def build_llm(
     name = (provider or "").strip().lower()
     if not name:
         mid = _llm_model_id(model_id)
-        if mid.startswith("gpt-5.6"):
+        if needs_responses_api(mid):
             from pydantic_ai.models.openai import OpenAIResponsesModel
 
             return OpenAIResponsesModel(mid)
